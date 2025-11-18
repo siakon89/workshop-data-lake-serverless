@@ -1,0 +1,439 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Data Lake Workshop - S3, Glue, Athena, Step Functions orchestration"
+
+Parameters:
+  WorkshopName:
+    Type: String
+    Default: openconf-datalake
+    Description: Name prefix for workshop resources
+
+#   WorkshopUserArn:
+#     Type: String
+#     Description: ARN of the IAM user who will use the workshop role (leave empty to allow any user in the account)
+#     Default: ""
+
+# Conditions:
+#   HasSpecificUser: !Not [!Equals [!Ref WorkshopUserArn, ""]]
+
+Resources:
+  # ===========================
+  # S3 BUCKETS
+  # ===========================
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${WorkshopName}-artifacts-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Purpose
+          Value: Workshop-Artifacts
+
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${WorkshopName}-data-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      Tags:
+        - Key: Purpose
+          Value: Workshop-Data
+
+  # ===========================
+  # ATHENA RESOURCES
+  # ===========================
+
+  AthenaQueryResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${WorkshopName}-athena-results-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldQueryResults
+            Status: Enabled
+            ExpirationInDays: 30
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  AthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${WorkshopName}-workgroup"
+      Description: Workshop Athena Workgroup
+      State: ENABLED
+      WorkGroupConfiguration:
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${AthenaQueryResultsBucket}/query-results/"
+        EnforceWorkGroupConfiguration: true
+        PublishCloudWatchMetricsEnabled: true
+
+  # ===========================
+  # GLUE DATABASE
+  # ===========================
+
+  GlueDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Sub "${WorkshopName}_db"
+        Description: Workshop Data Lake Database
+
+  # ===========================
+  # GLUE ETL JOB
+  # ===========================
+
+  GlueETLJob:
+    Type: AWS::Glue::Job
+    Properties:
+      Name: !Sub "${WorkshopName}-csv-to-parquet"
+      Description: Convert CSV files from raw to Parquet in data bucket
+      Role: !GetAtt GlueJobRole.Arn
+      Command:
+        Name: glueetl
+        ScriptLocation: !Sub "s3://${ArtifactsBucket}/scripts/csv_to_parquet.py"
+        PythonVersion: "3"
+      DefaultArguments:
+        --job-language: python
+        --job-bookmark-option: job-bookmark-disable
+        --enable-metrics: true
+        --enable-continuous-cloudwatch-log: true
+        --enable-spark-ui: true
+        --spark-event-logs-path: !Sub "s3://${ArtifactsBucket}/spark-logs/"
+        --TempDir: !Sub "s3://${ArtifactsBucket}/temp/"
+        --input_path: !Sub "s3://${DataBucket}/raw/"
+        --output_path: !Sub "s3://${DataBucket}/processed/"
+      ExecutionProperty:
+        MaxConcurrentRuns: 2
+      GlueVersion: "4.0"
+      MaxRetries: 0
+      Timeout: 60
+      WorkerType: G.1X
+      NumberOfWorkers: 2
+      Tags:
+        Purpose: Workshop-ETL
+
+  # ===========================
+  # GLUE CRAWLER
+  # ===========================
+
+  GlueCrawler:
+    Type: AWS::Glue::Crawler
+    Properties:
+      Name: !Sub "${WorkshopName}-parquet-crawler"
+      Description: Crawl processed Parquet data to populate Glue Data Catalog
+      Role: !GetAtt GlueCrawlerRole.Arn
+      DatabaseName: !Ref GlueDatabase
+      Targets:
+        S3Targets:
+          - Path: !Sub "s3://${DataBucket}/processed/"
+      SchemaChangePolicy:
+        UpdateBehavior: UPDATE_IN_DATABASE
+        DeleteBehavior: LOG
+      Configuration: |
+        {
+          "Version": 1.0,
+          "CrawlerOutput": {
+            "Partitions": {
+              "AddOrUpdateBehavior": "InheritFromTable"
+            }
+          }
+        }
+      Tags:
+        Purpose: Workshop-Crawler
+
+  # ===========================
+  # STEP FUNCTIONS STATE MACHINE
+  # ===========================
+
+  DataPipelineStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub "${WorkshopName}-pipeline"
+      RoleArn: !GetAtt StepFunctionsRole.Arn
+      DefinitionString: !Sub |
+        {
+          "Comment": "Data Lake Workshop Pipeline - Glue Job -> Glue Crawler",
+          "StartAt": "RunGlueETLJob",
+          "States": {
+            "RunGlueETLJob": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Parameters": {
+                "JobName": "${WorkshopName}-csv-to-parquet"
+              },
+              "ResultPath": "$.GlueJobResult",
+              "Next": "WaitBeforeCrawler",
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "JobFailed",
+                  "ResultPath": "$.error"
+                }
+              ]
+            },
+            "WaitBeforeCrawler": {
+              "Type": "Wait",
+              "Seconds": 10,
+              "Comment": "Wait for S3 consistency",
+              "Next": "RunGlueCrawler"
+            },
+            "RunGlueCrawler": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+              "Parameters": {
+                "Name": "${WorkshopName}-parquet-crawler"
+              },
+              "ResultPath": "$.CrawlerResult",
+              "Next": "WaitForCrawler",
+              "Catch": [
+                {
+                  "ErrorEquals": ["States.ALL"],
+                  "Next": "CrawlerFailed",
+                  "ResultPath": "$.error"
+                }
+              ]
+            },
+            "WaitForCrawler": {
+              "Type": "Wait",
+              "Seconds": 30,
+              "Comment": "Wait for crawler to complete",
+              "Next": "CheckCrawlerStatus"
+            },
+            "CheckCrawlerStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+              "Parameters": {
+                "Name": "${WorkshopName}-parquet-crawler"
+              },
+              "ResultPath": "$.CrawlerStatus",
+              "Next": "IsCrawlerReady"
+            },
+            "IsCrawlerReady": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.CrawlerStatus.Crawler.State",
+                  "StringEquals": "READY",
+                  "Next": "PipelineSuccess"
+                }
+              ],
+              "Default": "WaitForCrawler"
+            },
+            "PipelineSuccess": {
+              "Type": "Succeed",
+              "Comment": "Pipeline completed successfully"
+            },
+            "JobFailed": {
+              "Type": "Fail",
+              "Error": "GlueJobFailed",
+              "Cause": "The Glue ETL job failed"
+            },
+            "CrawlerFailed": {
+              "Type": "Fail",
+              "Error": "GlueCrawlerFailed",
+              "Cause": "The Glue Crawler failed"
+            }
+          }
+        }
+      LoggingConfiguration:
+        Level: ALL
+        IncludeExecutionData: true
+        Destinations:
+          - CloudWatchLogsLogGroup:
+              LogGroupArn: !GetAtt StepFunctionsLogGroup.Arn
+      Tags:
+        - Key: Purpose
+          Value: Workshop-Pipeline
+
+  # ===========================
+  # CLOUDWATCH LOG GROUPS
+  # ===========================
+
+  StepFunctionsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/states/${WorkshopName}-pipeline"
+      RetentionInDays: 7
+
+  # ===========================
+  # IAM ROLES
+  # ===========================
+
+  # Glue Job Execution Role
+  GlueJobRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${WorkshopName}-glue-job-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: glue.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+      Policies:
+        - PolicyName: GlueJobS3Access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "${DataBucket.Arn}/*"
+                  - !GetAtt DataBucket.Arn
+                  - !Sub "${ArtifactsBucket.Arn}/*"
+                  - !GetAtt ArtifactsBucket.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*"
+
+  # Glue Crawler Role
+  GlueCrawlerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${WorkshopName}-glue-crawler-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: glue.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole
+      Policies:
+        - PolicyName: CrawlerS3Access
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "${DataBucket.Arn}/*"
+                  - !GetAtt DataBucket.Arn
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws-glue/*"
+
+  # Step Functions Role
+  StepFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${WorkshopName}-stepfunctions-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: StepFunctionsGlueAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - glue:StartJobRun
+                  - glue:GetJobRun
+                  - glue:GetJobRuns
+                  - glue:BatchStopJobRun
+                  - glue:StartCrawler
+                  - glue:GetCrawler
+                Resource:
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:job/${WorkshopName}-csv-to-parquet"
+                  - !Sub "arn:aws:glue:${AWS::Region}:${AWS::AccountId}:crawler/${WorkshopName}-parquet-crawler"
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:CreateLogDelivery
+                  - logs:GetLogDelivery
+                  - logs:UpdateLogDelivery
+                  - logs:DeleteLogDelivery
+                  - logs:ListLogDeliveries
+                  - logs:PutResourcePolicy
+                  - logs:DescribeResourcePolicies
+                  - logs:DescribeLogGroups
+                Resource: "*"
+
+Outputs:
+  ArtifactsBucketName:
+    Description: S3 bucket for Glue scripts and artifacts
+    Value: !Ref ArtifactsBucket
+    Export:
+      Name: !Sub "${WorkshopName}-ArtifactsBucket"
+
+  DataBucketName:
+    Description: S3 bucket for raw and processed data (raw/ and processed/ prefixes)
+    Value: !Ref DataBucket
+    Export:
+      Name: !Sub "${WorkshopName}-DataBucket"
+
+  AthenaQueryResultsBucketName:
+    Description: S3 bucket for Athena query results
+    Value: !Ref AthenaQueryResultsBucket
+
+  GlueDatabaseName:
+    Description: Glue Database name
+    Value: !Ref GlueDatabase
+    Export:
+      Name: !Sub "${WorkshopName}-GlueDatabase"
+
+  GlueJobName:
+    Description: Glue ETL Job name
+    Value: !Ref GlueETLJob
+
+  GlueCrawlerName:
+    Description: Glue Crawler name
+    Value: !Ref GlueCrawler
+
+  StepFunctionsStateMachineArn:
+    Description: Step Functions State Machine ARN
+    Value: !GetAtt DataPipelineStateMachine.Arn
+    Export:
+      Name: !Sub "${WorkshopName}-StateMachine"
+
+  AthenaWorkGroupName:
+    Description: Athena WorkGroup name
+    Value: !Ref AthenaWorkGroup
