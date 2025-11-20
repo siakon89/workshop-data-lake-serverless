@@ -98,13 +98,6 @@ Let's deploy all the AWS resources using CloudFormation (Infrastructure-as-Code)
 - AWS Step Functions state machine
 - IAM roles for security
 - Amazon Athena workgroup
-
-### Get Your User ARN (Needed for Deployment)
-
-1. Open the **AWS Console**
-2. Click on your username in the top-right corner
-3. Copy your **Account ID** (12-digit number)
-4. Your User ARN format: `arn:aws:iam::YOUR-ACCOUNT-ID:user/YOUR-USERNAME`
   
 
 ### Deploy CloudFormation Stack
@@ -121,8 +114,7 @@ Let's deploy all the AWS resources using CloudFormation (Infrastructure-as-Code)
 
 5. **Specify stack details:**
    - **Stack name:** `openconf-datalake-stack`
-   - **WorkshopName:** `openconf-datalake` (leave as defaukt)
-   - **WorkshopUserArn:** Paste your User ARN from above
+   - **WorkshopName:** `openconf-datalake` (leave as default)
    - Click **"Next"**
 
 6. **Configure stack options:**
@@ -397,27 +389,6 @@ Congratulations! You've just built a production-ready data lake. Here's what you
 
 ---
 
-## 🧪 About the Sample Data
-
-The included `sample-data/sales_data.csv` contains 30 sample e-commerce orders:
-
-**Fields:**
-- `order_id` - Unique order identifier
-- `customer_id` - Customer identifier  
-- `product_name` - Product purchased
-- `category` - Product category
-- `quantity` - Units ordered
-- `unit_price` - Price per unit
-- `total_amount` - Total order value
-- `order_date` - When order was placed
-- `ship_date` - When order was shipped
-- `region` - Geographic region
-- `status` - Order status (Completed, Pending, Cancelled)
-
-This dataset is perfect for testing aggregations, filters, and analytics queries!
-
----
-
 ## ⚙️ Deep Dive: How the Glue ETL Works
 
 The Glue script (`glue-scripts/csv_to_parquet.py`) showcases AWS Glue best practices:
@@ -520,53 +491,6 @@ Running this workshop is **very affordable**:
 
 ---
 
-## 🔧 Advanced: Customization Ideas
-
-Ready to extend the workshop? Here are some ideas:
-
-### 1. Change Concurrent Runs
-Allow more parallel processing by editing `data-lake-workshop.yaml`:
-```yaml
-ExecutionProperty:
-  MaxConcurrentRuns: 5  # Default is 2
-```
-
-**Use Cases:**
-- Process multiple CSV files simultaneously
-- Handle burst data loads
-- Run different transformations in parallel
-
-### 2. Add Data Partitioning
-Optimize Athena queries by partitioning data. Edit `csv_to_parquet.py`:
-```python
-# Add partition keys
-"partitionKeys": ["region", "order_date"]
-```
-
-Benefits: 10-100x faster queries on partitioned columns!
-
-### 3. Automate with EventBridge
-Trigger pipeline automatically when new files arrive:
-- Add S3 Event Notification
-- Connect to EventBridge rule
-- Auto-trigger Step Functions
-
-### 4. Add Data Quality Checks
-Enhance the Glue job with validations:
-```python
-# Check for null values
-# Validate date formats  
-# Ensure numeric ranges
-# Flag suspicious records
-```
-
-### 5. Integrate QuickSight
-Add visualization layer:
-- Connect QuickSight to Athena
-- Build dashboards from your data
-- Share insights with stakeholders
-
----
 
 ## 🐛 Troubleshooting
 
@@ -707,11 +631,6 @@ If count is 0, no data was written by the Glue job.
 
 ## 📚 Additional Learning Resources
 
-### 📖 Workshop Materials (Included)
-- **[WORKSHOP.md](WORKSHOP.md)** - Deep dive into each AWS service used
-- **[GLUE_DYNAMICFRAMES_GUIDE.md](GLUE_DYNAMICFRAMES_GUIDE.md)** - DynamicFrames vs DataFrames explained
-- **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** - Complete troubleshooting guide
-
 ### 🌐 AWS Official Documentation
 - [AWS Glue Developer Guide](https://docs.aws.amazon.com/glue/) - Complete Glue documentation
 - [DynamicFrame API](https://docs.aws.amazon.com/glue/latest/dg/aws-glue-api-crawler-pyspark-extensions-dynamic-frame.html) - API reference
@@ -754,28 +673,6 @@ This workshop template is provided **as-is for educational purposes**.
 - ✅ Modify and customize as needed
 - ✅ Share with others
 - ⚠️ No warranty or support guarantees
-
----
-
-## 🎉 Congratulations!
-
-You've successfully completed the AWS Data Lake Workshop! 
-
-### You Now Know How To:
-✅ Design and deploy a serverless data lake  
-✅ Transform data at scale with AWS Glue  
-✅ Orchestrate workflows with Step Functions  
-✅ Query data lakes with SQL using Athena  
-✅ Manage infrastructure as code with CloudFormation  
-
-### Keep Building!
-The skills you learned today apply to real-world scenarios:
-- **Analytics Platforms** - Process logs, metrics, user behavior
-- **Business Intelligence** - Build data warehouses and reporting
-- **Data Science** - Prepare data for ML models
-- **IoT & Streaming** - Process sensor and event data
-
-**🚀 Ready for more? Try the challenges in the "Next Steps" section above!**
 
 ---
 
