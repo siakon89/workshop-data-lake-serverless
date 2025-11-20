@@ -12,7 +12,6 @@ from pyspark.context import SparkContext
 from awsglue.context import GlueContext
 from awsglue.job import Job
 from awsglue.dynamicframe import DynamicFrame
-from pyspark.sql.functions import current_timestamp, lit
 
 # Initialize Glue context
 sc = SparkContext()
@@ -41,7 +40,7 @@ print("=" * 80)
 
 
 def clean_s3_path(s3_path):
-    
+    """Clean destination S3 path before writing new data"""
     parsed_url = urlparse(s3_path)
     bucket_name = parsed_url.netloc
     prefix = parsed_url.path.lstrip('/')
@@ -49,38 +48,26 @@ def clean_s3_path(s3_path):
     bucket = s3.Bucket(bucket_name)
     objects = bucket.objects.filter(Prefix=prefix)
     deleted = objects.delete()
+    print(f"✓ Cleaned destination path: {s3_path}")
 
 # Clean destination path in S3
 clean_s3_path(output_path)
 
-# Read CSV data
-datasource = glueContext.create_dynamic_frame.from_options(
-    connection_type="s3",
-    connection_options={
-        "paths": [input_path],
-        "recurse": True
-    },
-    format="csv",
-    format_options={
-        "withHeader": True,
-        "separator": ",",
-        "optimizePerformance": True,
-        "quoteChar": '"',
-        "escapeChar": "\\",
-    },
-    transformation_ctx="datasource"
-)
+# Read CSV data using Spark DataFrame with schema inference
+# This automatically infers types (int, double, boolean, etc.) instead of keeping everything as string
+print("\nReading CSV with automatic schema inference...")
+df = spark.read.format("csv").option("header", "true").option("inferSchema", "true").option("sep", ",").load(input_path)
 
 # Validate data was loaded
-record_count = datasource.count()
+record_count = df.count()
 print(f"✓ Successfully loaded {record_count} records")
 
 if record_count == 0:
     raise Exception("No data found in input path. Please check the CSV file location.")
 
-# Clean column names (remove whitespace and special characters)
-# Convert to DataFrame to rename columns
-df = datasource.toDF()
+# Print schema to show inferred types
+print("\nInferred schema:")
+df.printSchema()
 
 # Clean column names: strip whitespace, replace spaces with underscores
 cleaned_columns = []
@@ -92,7 +79,7 @@ for col_name in df.columns:
         clean_name = '_' + clean_name
     cleaned_columns.append(clean_name)
 
-print(f"Column name mapping:")
+print(f"\nColumn name mapping:")
 for old, new in zip(df.columns, cleaned_columns):
     if old != new:
         print(f"  '{old}' -> '{new}'")
@@ -100,7 +87,7 @@ for old, new in zip(df.columns, cleaned_columns):
 # Rename columns
 df_renamed = df.toDF(*cleaned_columns)
 
-# Convert back to DynamicFrame
+# Convert to DynamicFrame
 datasource = DynamicFrame.fromDF(df_renamed, glueContext, "datasource_cleaned")
 
 # Resolve choice types (handle ambiguous types)

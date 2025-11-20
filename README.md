@@ -286,8 +286,8 @@ SELECT COUNT(*) as total_orders FROM processed;
 SELECT
     region,
     COUNT(*) as order_count,
-    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as total_sales,
-    ROUND(AVG(CAST(total_amount as DOUBLE)), 2) as avg_order_value
+    ROUND(SUM(total_amount), 2) as total_sales,
+    ROUND(AVG(total_amount), 2) as avg_order_value
 FROM processed
 GROUP BY region
 ORDER BY total_sales DESC;
@@ -296,8 +296,8 @@ ORDER BY total_sales DESC;
 SELECT
     product_name,
     category,
-    SUM(CAST(quantity as INT)) as units_sold,
-    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as revenue
+    SUM(quantity) as units_sold,
+    ROUND(SUM(total_amount), 2) as revenue
 FROM processed
 GROUP BY product_name, category
 ORDER BY revenue DESC
@@ -307,7 +307,7 @@ LIMIT 5;
 SELECT
     status,
     COUNT(*) as count,
-    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as total_value
+    ROUND(SUM(total_amount), 2) as total_value
 FROM processed
 GROUP BY status
 ORDER BY count DESC;
@@ -320,7 +320,7 @@ SELECT
     region,
     order_date
 FROM processed
-WHERE CAST(total_amount as DOUBLE) > 500
+WHERE total_amount > 500
 ORDER BY total_amount DESC;
 ```
 
@@ -379,8 +379,9 @@ Congratulations! You've just built a production-ready data lake. Here's what you
 - **ETL Job**: `openconf-datalake-csv-to-parquet`
   - Python 3, Glue 4.0
   - Max 2 concurrent runs (process multiple files in parallel)
-  - Uses DynamicFrames for schema flexibility
-  - Includes data quality checks
+  - Uses Spark's built-in schema inference for automatic type detection
+  - Converts to DynamicFrames for Glue Data Catalog integration
+  - Includes data quality checks and column name sanitization
 - **Crawler**: `openconf-datalake-parquet-crawler` - Automatically discovers schemas
 
 #### Step Functions State Machine
@@ -414,38 +415,49 @@ The Glue script (`glue-scripts/csv_to_parquet.py`) showcases AWS Glue best pract
 
 ### Key Features
 
-**1. DynamicFrames (Not DataFrames)**
+**1. Automatic Schema Inference**
 
-- Auto-handles schema inference and type resolution
-- Better error handling for messy data
+- Uses Spark's built-in CSV reader with `inferSchema=True`
+- Automatically detects data types (int, double, boolean, date, etc.)
+- No manual type casting needed - Spark handles it intelligently
+- Much simpler than custom type inference logic
+
+```python
+# Spark automatically infers types when reading CSV
+df = spark.read.format("csv").option("header", "true")
+    .option("inferSchema", "true").load(input_path)
+```
+
+**2. DynamicFrames for Glue Integration**
+
+- Converts DataFrame to DynamicFrame after type inference
 - Optimized for AWS Glue Data Catalog integration
+- Better error handling for schema evolution
 
-**2. Smart Transformations**
+**3. Smart Transformations**
 
 ```python
 # Resolves ambiguous data types automatically
 resolved_df = ResolveChoice.apply(dynamic_df, choice="make_struct")
 ```
 
-**3. Column Name Sanitization**
+**4. Column Name Sanitization**
 
 - Strips whitespace from column names
-- Ensures Glue Catalog compatibility
+- Replaces special characters with underscores
+- Ensures Glue Catalog compatibility (no spaces, special chars)
 
-**4. Clean Destination Pattern**
+**5. Clean Destination Pattern**
 
 - Removes old Parquet files before writing new ones
 - Prevents duplicate data issues
+- Ensures clean data refresh on each run
 
-**5. Parquet with Snappy Compression**
+**6. Parquet with Snappy Compression**
 
 - Columnar format = faster queries
 - Compression = ~10x smaller files
 - Perfect for analytics workloads
-
-### Want to Learn More?
-
-See `GLUE_DYNAMICFRAMES_GUIDE.md` for an in-depth guide on DynamicFrames vs Spark DataFrames.
 
 ---
 
@@ -667,8 +679,6 @@ If count is 0, no data was written by the Glue job.
 ✅ **Glue Database:** `datalake_workshop_db` exists  
 ✅ **Glue Tables:** `processed` table exists  
 ✅ **Athena:** Can query the `processed` table
-
-**📘 For comprehensive troubleshooting, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)**
 
 ---
 
