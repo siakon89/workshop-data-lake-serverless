@@ -5,6 +5,7 @@ Welcome to the AWS Data Lake Workshop! In this hands-on session, you'll build a 
 ## 🎯 What You'll Build
 
 A production-ready data lake pipeline that:
+
 - Ingests raw CSV data into Amazon S3
 - Transforms CSV to optimized Parquet format using AWS Glue
 - Automatically catalogs your data with Glue Crawler
@@ -20,20 +21,20 @@ flowchart TB
         Processed["📁 /processed/<br/>(Parquet Files)"]
         Artifacts["📦 Artifacts Bucket<br/>(ETL Scripts)"]
     end
-    
+
     subgraph Pipeline["AWS Step Functions - Orchestration"]
         SF["State Machine<br/>Pipeline"]
     end
-    
+
     subgraph Glue["AWS Glue - ETL & Cataloging"]
         Job["Glue Job<br/>(CSV → Parquet)"]
         Crawler["Glue Crawler<br/>(Schema Discovery)"]
         Catalog["Glue Data Catalog<br/>(Metadata Store)"]
     end
-    
+
     Athena["Amazon Athena<br/>SQL Query Engine"]
     User["👤 Workshop Participant"]
-    
+
     User -->|"1. Upload Data"| Raw
     Artifacts -.->|"Reads Script"| Job
     User -->|"2. Start Pipeline"| SF
@@ -46,7 +47,7 @@ flowchart TB
     User -->|"9. Query Data"| Athena
     Catalog -.->|"Schema Info"| Athena
     Processed -.->|"Read Data"| Athena
-    
+
     style User fill:#4A90E2,stroke:#2E5C8A,color:#fff
     style Raw fill:#FF9900,stroke:#CC7A00,color:#fff
     style Processed fill:#FF9900,stroke:#CC7A00,color:#fff
@@ -93,12 +94,12 @@ Before starting, ensure you have:
 Let's deploy all the AWS resources using CloudFormation (Infrastructure-as-Code).
 
 ### What You're Deploying
+
 - 3 S3 buckets (data, artifacts, query results)
 - AWS Glue database, job, and crawler
 - AWS Step Functions state machine
 - IAM roles for security
 - Amazon Athena workgroup
-  
 
 ### Deploy CloudFormation Stack
 
@@ -107,21 +108,25 @@ Let's deploy all the AWS resources using CloudFormation (Infrastructure-as-Code)
 3. Click **"Create stack"** → **"With new resources (standard)"**
 
 4. **Specify template:**
+
    - Choose **"Upload a template file"**
    - Click **"Choose file"**
    - Select `data-lake-workshop.yaml` from your downloads
    - Click **"Next"**
 
 5. **Specify stack details:**
+
    - **Stack name:** `openconf-datalake-stack`
    - **WorkshopName:** `openconf-datalake` (leave as default)
    - Click **"Next"**
 
 6. **Configure stack options:**
+
    - Leave all defaults
    - Click **"Next"**
 
 7. **Review:**
+
    - Scroll to bottom
    - ✅ Check **"I acknowledge that AWS CloudFormation might create IAM resources with custom names"**
    - Click **"Submit"**
@@ -180,6 +185,7 @@ Now let's upload the Glue ETL script and sample data to S3.
 ### ✅ Verify Upload
 
 You should now see:
+
 - `openconf-datalake-artifacts-XXXX/scripts/csv_to_parquet.py` ✓
 - `openconf-datalake-data-XXXX/raw/sales_data.csv` ✓
 
@@ -205,6 +211,7 @@ Time to execute your first ETL pipeline! The Step Functions state machine will o
 You'll now see a **visual workflow diagram** showing the pipeline in action:
 
 **Pipeline Steps (3-5 minutes total):**
+
 1. 🔄 **Start Glue Job** - State turns blue → Glue transforms CSV to Parquet
 2. ⏳ **Wait for Job** - Polls until Glue job completes
 3. 🔍 **Start Crawler** - State turns blue → Crawler discovers schema
@@ -212,6 +219,7 @@ You'll now see a **visual workflow diagram** showing the pipeline in action:
 5. ✅ **Succeeded** - State turns green → Pipeline complete!
 
 **What to Watch:**
+
 - Current state is **highlighted in blue**
 - Completed states turn **green**
 - Failed states turn **red** (shouldn't happen with sample data)
@@ -235,6 +243,7 @@ While waiting, you can check the Glue job progress:
 Now that your data is transformed and cataloged, you can query it with SQL!
 
 ### Understanding What Happened
+
 - ✅ CSV data was converted to Parquet (columnar format, 10x smaller)
 - ✅ Glue Crawler discovered the schema automatically
 - ✅ Data is now registered in the Glue Data Catalog
@@ -274,48 +283,49 @@ Copy each query below and click **"Run"** to see the results:
 SELECT COUNT(*) as total_orders FROM processed;
 
 -- Query 2: Sales by region
-SELECT 
-    region, 
+SELECT
+    region,
     COUNT(*) as order_count,
-    ROUND(SUM(total_amount), 2) as total_sales,
-    ROUND(AVG(total_amount), 2) as avg_order_value
+    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as total_sales,
+    ROUND(AVG(CAST(total_amount as DOUBLE)), 2) as avg_order_value
 FROM processed
 GROUP BY region
 ORDER BY total_sales DESC;
 
 -- Query 3: Top selling products
-SELECT 
+SELECT
     product_name,
     category,
-    SUM(quantity) as units_sold,
-    ROUND(SUM(total_amount), 2) as revenue
+    SUM(CAST(quantity as INT)) as units_sold,
+    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as revenue
 FROM processed
 GROUP BY product_name, category
 ORDER BY revenue DESC
 LIMIT 5;
 
 -- Query 4: Orders by status
-SELECT 
+SELECT
     status,
     COUNT(*) as count,
-    ROUND(SUM(total_amount), 2) as total_value
+    ROUND(SUM(CAST(total_amount as DOUBLE)), 2) as total_value
 FROM processed
 GROUP BY status
 ORDER BY count DESC;
 
 -- Query 5: High-value orders
-SELECT 
+SELECT
     order_id,
     product_name,
     total_amount,
     region,
     order_date
 FROM processed
-WHERE total_amount > 500
+WHERE CAST(total_amount as DOUBLE) > 500
 ORDER BY total_amount DESC;
 ```
 
 ### 💡 Pro Tips
+
 - Each query execution is saved - click **"Recent queries"** tab to see history
 - Query results are automatically saved to the Athena results S3 bucket
 - You can download query results as CSV by clicking the download icon
@@ -326,25 +336,28 @@ ORDER BY total_amount DESC;
 Congratulations! You've just built a production-ready data lake. Here's what you accomplished:
 
 ### 🏗️ Infrastructure & Architecture
+
 - ✅ **Infrastructure-as-Code**: Deployed entire stack with CloudFormation
 - ✅ **Data Lake Design**: Organized data with raw/processed zone pattern
 - ✅ **Serverless Architecture**: No servers to manage or scale
 
 ### 🔄 ETL & Data Processing
+
 - ✅ **AWS Glue ETL**: Transformed CSV to Parquet format
 - ✅ **Data Optimization**: Reduced file sizes by ~10x with columnar storage
 - ✅ **Schema Discovery**: Automatic cataloging with Glue Crawler
 - ✅ **Workflow Orchestration**: Built multi-step pipeline with Step Functions
 
 ### 📊 Analytics & Querying
+
 - ✅ **SQL on S3**: Queried data directly in S3 with Athena
 - ✅ **Glue Data Catalog**: Central metadata repository for all datasets
 - ✅ **Cost-Effective Analytics**: Pay only for queries run, not compute time
 
 ### 🔒 Security & Monitoring
+
 - ✅ **IAM Roles**: Least-privilege access control
 - ✅ **CloudWatch Logging**: End-to-end observability
-
 
 ---
 
@@ -353,15 +366,17 @@ Congratulations! You've just built a production-ready data lake. Here's what you
 ### What CloudFormation Created
 
 #### S3 Buckets (3)
-| Bucket | Purpose | Contents |
-|--------|---------|----------|
-| `openconf-datalake-artifacts-*` | Stores ETL scripts | Glue Python scripts, temp data, Spark logs |
-| `openconf-datalake-data-*` | Data lake storage | `/raw/` (CSV), `/processed/` (Parquet) |
-| `openconf-datalake-athena-results-*` | Query results | Athena query outputs (30-day retention) |
+
+| Bucket                               | Purpose            | Contents                                   |
+| ------------------------------------ | ------------------ | ------------------------------------------ |
+| `openconf-datalake-artifacts-*`      | Stores ETL scripts | Glue Python scripts, temp data, Spark logs |
+| `openconf-datalake-data-*`           | Data lake storage  | `/raw/` (CSV), `/processed/` (Parquet)     |
+| `openconf-datalake-athena-results-*` | Query results      | Athena query outputs (30-day retention)    |
 
 #### AWS Glue Resources
+
 - **Database**: `datalake_workshop_db` - Container for all table metadata
-- **ETL Job**: `openconf-datalake-csv-to-parquet` 
+- **ETL Job**: `openconf-datalake-csv-to-parquet`
   - Python 3, Glue 4.0
   - Max 2 concurrent runs (process multiple files in parallel)
   - Uses DynamicFrames for schema flexibility
@@ -369,21 +384,25 @@ Congratulations! You've just built a production-ready data lake. Here's what you
 - **Crawler**: `openconf-datalake-parquet-crawler` - Automatically discovers schemas
 
 #### Step Functions State Machine
+
 - **Name**: `openconf-datalake-pipeline`
 - **Workflow**: Glue Job → Wait → Glue Crawler → Done
 - **Features**: Error handling, status checking, automatic retries
 
 #### IAM Roles (4)
+
 - **Glue Job Role**: Access to S3 buckets and CloudWatch
 - **Glue Crawler Role**: Read S3, update Glue Catalog
 - **Step Functions Role**: Trigger Glue jobs and crawlers
 - **Workshop User Role**: Execute pipelines and query data (assigned to you)
 
 #### Amazon Athena
+
 - **WorkGroup**: `openconf-datalake-workgroup`
 - **Features**: CloudWatch metrics, query result location configured
 
 #### CloudWatch
+
 - **Log Groups**: Separate logs for Step Functions, Glue jobs, and crawlers
 - **Retention**: 7 days (cost-optimized for workshops)
 
@@ -396,30 +415,36 @@ The Glue script (`glue-scripts/csv_to_parquet.py`) showcases AWS Glue best pract
 ### Key Features
 
 **1. DynamicFrames (Not DataFrames)**
+
 - Auto-handles schema inference and type resolution
 - Better error handling for messy data
 - Optimized for AWS Glue Data Catalog integration
 
 **2. Smart Transformations**
+
 ```python
 # Resolves ambiguous data types automatically
 resolved_df = ResolveChoice.apply(dynamic_df, choice="make_struct")
 ```
 
 **3. Column Name Sanitization**
+
 - Strips whitespace from column names
 - Ensures Glue Catalog compatibility
 
 **4. Clean Destination Pattern**
+
 - Removes old Parquet files before writing new ones
 - Prevents duplicate data issues
 
 **5. Parquet with Snappy Compression**
+
 - Columnar format = faster queries
 - Compression = ~10x smaller files
 - Perfect for analytics workloads
 
 ### Want to Learn More?
+
 See `GLUE_DYNAMICFRAMES_GUIDE.md` for an in-depth guide on DynamicFrames vs Spark DataFrames.
 
 ---
@@ -465,6 +490,7 @@ Now delete all AWS resources:
 ### Verify Cleanup
 
 To confirm everything is removed:
+
 - Check S3 Console - no workshop buckets should remain
 - Check Glue Console - no `openconf_datalake_db` database
 - Check Step Functions Console - no `openconf-datalake-pipeline` state machine
@@ -475,22 +501,22 @@ To confirm everything is removed:
 
 Running this workshop is **very affordable**:
 
-| Service | Workshop Cost | Notes |
-|---------|---------------|-------|
-| **S3 Storage** | < $0.01 | Sample data is tiny (~5 KB) |
-| **AWS Glue** | ~$0.44 | 1 DPU-hour for transformation |
-| **Athena** | < $0.01 | Few queries on small dataset |
-| **Step Functions** | < $0.01 | Minimal state transitions |
-| **CloudWatch** | < $0.01 | Log storage (7-day retention) |
-| **Total** | **< $0.50** | Per participant, complete workshop |
+| Service            | Workshop Cost | Notes                              |
+| ------------------ | ------------- | ---------------------------------- |
+| **S3 Storage**     | < $0.01       | Sample data is tiny (~5 KB)        |
+| **AWS Glue**       | ~$0.44        | 1 DPU-hour for transformation      |
+| **Athena**         | < $0.01       | Few queries on small dataset       |
+| **Step Functions** | < $0.01       | Minimal state transitions          |
+| **CloudWatch**     | < $0.01       | Log storage (7-day retention)      |
+| **Total**          | **< $0.50**   | Per participant, complete workshop |
 
 **💡 Cost Savings Tips:**
+
 - Use the included sample data (optimized for low cost)
 - Delete resources immediately after workshop (see Step 5)
 - Multiple participants can share one AWS account for demo purposes
 
 ---
-
 
 ## 🐛 Troubleshooting
 
@@ -501,6 +527,7 @@ Encountering issues? Here are quick solutions to common problems:
 **Symptom:** Stack shows `ROLLBACK_COMPLETE` or `CREATE_FAILED`
 
 **How to Check:**
+
 1. Open [CloudFormation Console](https://console.aws.amazon.com/cloudformation/)
 2. Click on the `openconf-datalake-stack` stack
 3. Go to the **Events** tab
@@ -508,6 +535,7 @@ Encountering issues? Here are quick solutions to common problems:
 5. Read the **Status reason** column for details
 
 **Common Causes:**
+
 - ❌ **IAM permissions issue** → Make sure you checked the acknowledgment checkbox for IAM resources
 - ❌ **Region not supported** → Use **us-east-1** region
 - ❌ **Incorrect User ARN** → Verify the ARN format in parameters
@@ -520,17 +548,20 @@ Encountering issues? Here are quick solutions to common problems:
 **Symptom:** State machine shows a red "Failed" state
 
 **How to Check:**
+
 1. In [Step Functions Console](https://console.aws.amazon.com/states/), click your failed execution
 2. Click on the red (failed) state in the diagram
 3. View the **Exception** and **Cause** in the right panel
 4. This will tell you exactly what went wrong
 
 **Common Causes:**
+
 - ❌ **Glue script not found** → Re-run Step 2, ensure script is in `scripts/` folder
 - ❌ **No data in /raw/ folder** → Check S3 bucket, ensure CSV file was uploaded
 - ❌ **Permissions issue** → Check CloudFormation Events for IAM role creation errors
 
 **How to Check Glue Job Logs:**
+
 1. Open [AWS Glue Console](https://console.aws.amazon.com/glue/)
 2. Click **"ETL Jobs"** → **"Runs"**
 3. Click on the failed run
@@ -544,11 +575,13 @@ Encountering issues? Here are quick solutions to common problems:
 **Symptom:** `SHOW TABLES` in Athena returns empty
 
 **How to Check:**
+
 1. Open [S3 Console](https://s3.console.aws.amazon.com/s3/)
 2. Navigate to `openconf-datalake-data-XXXX` → `processed/` folder
 3. **Verify Parquet files exist** - if folder is empty, Glue job didn't run successfully
 
 **How to Check Crawler Status:**
+
 1. Open [Glue Console](https://console.aws.amazon.com/glue/)
 2. Click **"Crawlers"** in left menu
 3. Look at `openconf-datalake-parquet-crawler`
@@ -556,6 +589,7 @@ Encountering issues? Here are quick solutions to common problems:
 5. Click on the crawler name → **"Tables created"** should show `processed`
 
 **Common Causes:**
+
 - ❌ **Glue job failed** → Check Step Functions execution first
 - ❌ **Crawler didn't run** → Manually run: Select crawler → **"Run"** button
 - ❌ **Wrong path** → Check crawler is pointing to `processed/` folder
@@ -569,24 +603,31 @@ Encountering issues? Here are quick solutions to common problems:
 **How to Check:**
 
 **Step 1: Verify table exists**
+
 ```sql
 SHOW TABLES IN datalake_workshop_db;
 ```
+
 If no tables appear, the crawler didn't create the table.
 
 **Step 2: Check table schema**
+
 ```sql
 DESCRIBE processed;
 ```
+
 This shows all columns - if they look wrong, re-run the crawler.
 
 **Step 3: Check row count**
+
 ```sql
 SELECT COUNT(*) FROM processed;
 ```
+
 If count is 0, no data was written by the Glue job.
 
 **Common Causes:**
+
 - ❌ **Wrong database selected** → Make sure `datalake_workshop_db` is selected in left panel
 - ❌ **Table not created** → Run the crawler from Glue Console
 - ❌ **Pipeline didn't complete** → Check Step Functions execution
@@ -598,13 +639,15 @@ If count is 0, no data was written by the Glue job.
 **Symptom:** Cannot access S3, Glue, or other services
 
 **How to Check:**
+
 1. Open [IAM Console](https://console.aws.amazon.com/iam/)
 2. Click **"Users"** in left menu
 3. Click on your username
 4. Check **"Permissions"** tab
 5. Verify you have Administrator or PowerUser access
 
-**Fix:** 
+**Fix:**
+
 - Re-deploy CloudFormation stack with correct `WorkshopUserArn` parameter
 - Make sure you're using the same AWS account where stack was deployed
 
@@ -623,7 +666,7 @@ If count is 0, no data was written by the Glue job.
 ✅ **S3:** Parquet files exist in `data-XXXX/processed/`  
 ✅ **Glue Database:** `datalake_workshop_db` exists  
 ✅ **Glue Tables:** `processed` table exists  
-✅ **Athena:** Can query the `processed` table  
+✅ **Athena:** Can query the `processed` table
 
 **📘 For comprehensive troubleshooting, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)**
 
@@ -632,6 +675,7 @@ If count is 0, no data was written by the Glue job.
 ## 📚 Additional Learning Resources
 
 ### 🌐 AWS Official Documentation
+
 - [AWS Glue Developer Guide](https://docs.aws.amazon.com/glue/) - Complete Glue documentation
 - [DynamicFrame API](https://docs.aws.amazon.com/glue/latest/dg/aws-glue-api-crawler-pyspark-extensions-dynamic-frame.html) - API reference
 - [Amazon Athena Guide](https://docs.aws.amazon.com/athena/) - SQL queries on S3
@@ -640,6 +684,7 @@ If count is 0, no data was written by the Glue job.
 - [Analytics Best Practices](https://docs.aws.amazon.com/wellarchitected/latest/analytics-lens/analytics-lens.html) - Well-Architected Framework
 
 ### 🎥 Next Steps for Learning
+
 - **AWS Certification**: [Data Analytics Specialty](https://aws.amazon.com/certification/certified-data-analytics-specialty/)
 - **AWS Training**: [Free data analytics courses](https://aws.amazon.com/training/learn-about/data-analytics/)
 - **Hands-On Labs**: [AWS Skill Builder](https://skillbuilder.aws/)
@@ -651,6 +696,7 @@ If count is 0, no data was written by the Glue job.
 This workshop is designed for learning and can be customized for your needs!
 
 **Ideas for Extensions:**
+
 - Add real-time streaming with Kinesis
 - Integrate machine learning with SageMaker
 - Build dashboards with QuickSight
@@ -658,6 +704,7 @@ This workshop is designed for learning and can be customized for your needs!
 - Implement data governance with Lake Formation
 
 **Found a bug or have suggestions?** Feel free to:
+
 - Customize the CloudFormation template
 - Enhance the Glue ETL script
 - Add additional sample datasets
@@ -677,4 +724,3 @@ This workshop template is provided **as-is for educational purposes**.
 ---
 
 **Happy Data Engineering! 🎉 📊 ☁️**
-
